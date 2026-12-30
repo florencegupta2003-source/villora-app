@@ -1,0 +1,142 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Project files banao
+        run: |
+          cat > settings.gradle <<'END'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          END
+          mkdir -p "$(dirname app/build.gradle)"
+          cat > app/build.gradle <<'END'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+              namespace 'in.villora.admin'
+              compileSdk 35
+              defaultConfig { applicationId 'in.villora.admin'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          END
+          mkdir -p "$(dirname app/src/main/AndroidManifest.xml)"
+          cat > app/src/main/AndroidManifest.xml <<'END'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application android:label="Villora Admin" android:icon="@drawable/icon" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          END
+          mkdir -p "$(dirname app/src/main/res/drawable/icon.xml)"
+          cat > app/src/main/res/drawable/icon.xml <<'END'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#006633" android:pathData="M0,0h108v108h-108z" />
+              <path android:strokeColor="#FFFFFF" android:strokeWidth="12" android:pathData="M29,32L54,78L79,32" />
+          </vector>
+          END
+          mkdir -p "$(dirname app/src/main/java/in/villora/admin/MainActivity.java)"
+          cat > app/src/main/java/in/villora/admin/MainActivity.java <<'END'
+          package in.villora.admin;
+
+          import android.app.Activity;
+          import android.app.DownloadManager;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.webkit.*;
+          import android.widget.Toast;
+
+          public class MainActivity extends Activity {
+              private WebView web;
+              private ValueCallback<Uri[]> upload;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  web = new WebView(this);
+                  setContentView(web);
+                  web.getSettings().setJavaScriptEnabled(true);
+                  web.getSettings().setDomStorageEnabled(true);
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          Uri u = r.getUrl();
+                          String host = u.getHost();
+                          if (host != null && (host.equals("villora.in") || host.equals("www.villora.in"))) return false;
+                          try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) { }
+                          return true;
+                      }
+                  });
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                          if (upload != null) upload.onReceiveValue(null);
+                          upload = callback;
+                          try { startActivityForResult(params.createIntent(), 1); }
+                          catch (Exception e) { upload = null; return false; }
+                          return true;
+                      }
+                  });
+                  web.setDownloadListener((url, agent, disposition, mime, length) -> {
+                      try {
+                          String name = URLUtil.guessFileName(url, disposition, mime);
+                          DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+                          String cookie = CookieManager.getInstance().getCookie(url);
+                          if (cookie != null) req.addRequestHeader("Cookie", cookie);
+                          req.addRequestHeader("User-Agent", agent);
+                          req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                          req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+                          ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(req);
+                          Toast.makeText(this, "Downloading " + name, Toast.LENGTH_SHORT).show();
+                      } catch (Exception e) {
+                          Toast.makeText(this, "Download nahi hua", Toast.LENGTH_SHORT).show();
+                      }
+                  });
+                  if (state == null) web.loadUrl("https://villora.in/login/admin");
+                  else web.restoreState(state);
+              }
+
+              @Override
+              protected void onActivityResult(int code, int result, Intent data) {
+                  if (code == 1 && upload != null) {
+                      upload.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+                      upload = null;
+                  }
+              }
+
+              @Override
+              protected void onSaveInstanceState(Bundle out) {
+                  super.onSaveInstanceState(out);
+                  web.saveState(out);
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (web.canGoBack()) web.goBack();
+                  else super.onBackPressed();
+              }
+          }
+          END
+      - name: APK banao
+        run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: villora-admin-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
