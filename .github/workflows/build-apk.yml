@@ -116,3 +116,27 @@ jobs:
               @Override
               protected void onActivityResult(int code, int result, Intent data) {
                   if (code == 1 && upload != null) {
+                      upload.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+                      upload = null;
+                  }
+              }
+
+              @Override
+              protected void onSaveInstanceState(Bundle out) {
+                  super.onSaveInstanceState(out);
+                  web.saveState(out);
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (web.canGoBack()) web.goBack();
+                  else super.onBackPressed();
+              }
+          }
+          END
+      - name: APK banao
+        run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: villora-admin-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
